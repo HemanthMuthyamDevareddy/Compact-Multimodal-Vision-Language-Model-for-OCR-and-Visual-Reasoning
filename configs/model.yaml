@@ -1,0 +1,98 @@
+# =============================================================================
+# Model Architecture Hyperparameters
+# Central config — all stage configs reference this.
+# Edit HERE for ablations (e.g. truncation depth, LoRA rank), not source files.
+# =============================================================================
+
+# --- Vision Encoder (InternViT-300M-448px) ---
+vision_encoder:
+  model_name: "OpenGVLab/InternViT-300M-448px"
+  # D_vit is read from model.config.hidden_size at runtime; declared here for docs/override
+  d_vit: 1024
+  patch_size: 14
+  # Expected patch grid: 448/14 = 32 -> 32x32 = 1024 patches per tile
+  expected_patch_grid: 32
+  # Number of trailing transformer layers to drop [TUNABLE: sweep {1, 2, 4}]
+  truncate_layers: 2
+  # Number of last layers to unfreeze in Stage 3 if OCR metrics plateau [TUNABLE]
+  # Set to 0 to keep fully frozen throughout
+  unfreeze_last_n_layers: 0
+
+# --- Dynamic Aspect-Ratio Tiling ---
+tiling:
+  tile_size: 448
+  # Max micro tiles per image [TUNABLE: reduce if OOM, visual tokens dominate activation memory]
+  max_tiles: 4
+  # Chunk InternViT forward passes across tiles to cap peak activation VRAM (critical for 6-16GB GPUs)
+  vit_chunk_size: 3
+  # Range for grid dimensions w, h
+  min_grid_dim: 1
+  max_grid_dim: 6
+
+# --- Pixel Unshuffle (Spatial Compression) ---
+pixel_unshuffle:
+  downscale_factor: 2
+  # 1024 patches -> 256 tokens per tile (32/2 = 16, 16x16 = 256)
+  # Linear projection: 4*D_vit -> D_vit
+
+# --- 2D-RoPE ---
+rope_2d:
+  base: 10000.0
+  # Macro token coordinates - distinguishable from any real tile coord
+  macro_coord: [-1, -1]
+
+# --- Visual Reasoning Engine ---
+visual_reasoner:
+  num_layers: 2
+  num_heads: 16
+  num_kv_heads: 4
+  head_dim: 64       # D_vit / num_heads = 1024 / 16
+  mlp_expansion: 4   # SwiGLU MLP hidden = mlp_expansion * D_vit
+  # Output projections (o_proj, w_down) are zero-initialized; gamma_init is non-zero
+  # to guarantee identity pass-through at step 0 WITHOUT double-zero gradient deadlock.
+  gamma_init: 0.1
+  dropout: 0.0
+  use_sdpa: true     # Use PyTorch memory-efficient scaled dot-product attention
+
+# --- SwiGLU Projector ---
+projector:
+  # D_hidden = hidden_mult * D_vit [TUNABLE]
+  hidden_mult: 4
+  # Fixed L2 sphere radius matching LLM embed_tokens norm to prevent radial explosion
+  norm_scale: 0.50
+
+# --- LLM (Qwen2.5-0.5B) ---
+llm:
+  model_name: "Qwen/Qwen2.5-0.5B"
+  # Set load_in_4bit: false for sub-1B backbones (enables native bf16 training & lossless adapter merging)
+  # Set load_in_4bit: true when scaling to 1.7B-4B backbones within 16GB VRAM
+  quantization:
+    load_in_4bit: false
+    bnb_4bit_quant_type: "nf4"
+    bnb_4bit_compute_dtype: "bfloat16"
+    bnb_4bit_use_double_quant: true
+
+  # LoRA configuration
+  lora:
+    r: 32
+    alpha: 64
+    dropout: 0.05
+    target_modules:
+      - "q_proj"
+      - "k_proj"
+      - "v_proj"
+      - "o_proj"
+      - "gate_proj"
+      - "up_proj"
+      - "down_proj"
+    bias: "none"
+    task_type: "CAUSAL_LM"
+
+  # Special tokens
+  image_token: "<image>"
+
+# --- General ---
+precision: "bf16"
+gradient_checkpointing: true
+gradient_clip_max_norm: 1.0
+seed: 42

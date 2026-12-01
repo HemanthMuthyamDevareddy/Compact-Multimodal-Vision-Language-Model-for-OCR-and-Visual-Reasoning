@@ -1,0 +1,94 @@
+# =============================================================================
+# Stage 2: General Multimodal Instruction Tuning
+# Unfreeze reasoner fully, LoRA on LLM, projector continues training.
+# Vision encoder still frozen.
+# =============================================================================
+
+# Reference the shared model architecture config
+model_config: "configs/model.yaml"
+
+# --- What to train ---
+trainable:
+  projector: true
+  visual_reasoner: true
+  vision_encoder: false       # Still frozen in Stage 2
+  llm_lora: true              # LoRA enabled now
+
+# --- Resume / init ---
+resume_from: "checkpoints/stage1/final"  # Continue from Stage 1 checkpoint
+
+# --- Dataset ---
+data:
+  dataset: "HuggingFaceM4/the_cauldron"
+  config: "aokvqa"
+  split: "train"
+  streaming: false
+  max_samples: 18000
+  # Dedup: verify no image-ID overlap between LLaVA and ShareGPT4V (shared COCO images)
+  dedup_by_image_id: true
+  min_image_size: 32
+  min_caption_words: 3
+
+# --- Training hyperparameters ---
+training:
+  epochs: 1
+  max_steps: 562             # 18000 / 32 * 1 epoch
+  
+  # Batch size
+  micro_batch_size: 1
+  gradient_accumulation_steps: 16
+  # effective_batch_size: 64-128 (adjust grad_accum as needed)
+  
+  # Optimizer
+  optimizer: "adamw"
+  betas: [0.9, 0.999]
+  weight_decay: 0.01          # nonzero for this longer run
+  eps: 1.0e-8
+  
+  # Learning rate — TWO param groups (conservative LoRA LR prevents early-layer attention collapse)
+  param_groups:
+    - name: "lora"
+      lr: 3.0e-5
+      modules: ["lora"]       # all LoRA adapter params
+    - name: "reasoner_projector"
+      lr: 1.5e-4
+      modules: ["visual_reasoner", "projector"]
+  lr_schedule: "cosine"
+  warmup_ratio: 0.03          # 3% warmup
+  min_lr_ratio: 0.0
+  
+  # Precision & memory
+  precision: "bf16"
+  gradient_checkpointing: true
+  gradient_clip_max_norm: 1.0
+  label_smoothing: 0.05
+
+  # Method B Grounding Regularization & SVD Tracking
+  grounding:
+    decorrelation_weight: 1.5
+    spatial_diversity_weight: 0.20
+    black_margin_weight: 0.0
+    siglip_start_weight: 0.0
+    siglip_end_weight: 0.0
+    track_directions_interval: 500
+  
+  # Logging
+  log_interval: 10
+  qualitative_eval_interval: 500
+  
+  # Checkpointing
+  save_interval: 500
+  save_at_end: true
+  keep_last_n: 3
+  save_best: false
+  output_dir: "checkpoints/stage2"
+
+# --- W&B ---
+wandb:
+  project: "vlm-16gb"
+  run_name: "stage2-instruct"
+  tags: ["stage2", "instruction-tuning", "lora"]
+
+# --- Reproducibility ---
+seed: 42
+num_workers: 4

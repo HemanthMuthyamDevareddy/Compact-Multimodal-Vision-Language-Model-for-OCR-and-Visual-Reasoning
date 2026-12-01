@@ -1,0 +1,83 @@
+# =============================================================================
+# Stage 1: Vision-Language Alignment
+# Train projector + visual reasoner ONLY. Everything else frozen.
+# Goal: teach projector to map vision features into LLM's embedding space.
+# =============================================================================
+
+# Reference the shared model architecture config
+model_config: "configs/model.yaml"
+
+# --- What to train ---
+trainable:
+  projector: true
+  visual_reasoner: true
+  vision_encoder: false       # Fully frozen
+  llm_lora: false             # No LoRA in Stage 1
+  # If vision_encoder is false, unfreeze_last_n is ignored
+
+# --- Resume / init ---
+resume_from: null             # null = start fresh; path to checkpoint dir to resume
+
+# --- Dataset ---
+data:
+  dataset_name: "stage1_alignment"
+  hf_dataset: "HuggingFaceM4/the_cauldron"
+  config: "vqav2"
+  split: "train"
+  streaming: false
+  max_samples: 15000
+  num_samples: 15000
+  # Filtering
+  min_image_size: 32          # px, filter images below this
+  min_caption_words: 3        # filter captions with fewer words
+
+# Training hyperparameters
+training:
+  epochs: 1                   # 15K seen once
+  
+  # Batch size
+  micro_batch_size: 2
+  max_steps: 469
+  gradient_accumulation_steps: 8
+  
+  lr: 2.0e-4                  # Grounded bridge alignment LR (matches L2-normalized projector)
+  lr_schedule: "cosine"
+  warmup_ratio: 0.03          # 3% warmup
+  min_lr_ratio: 0.0           # cosine decays to 0
+  
+  # Precision & memory
+  precision: "bf16"
+  gradient_checkpointing: true
+  gradient_clip_max_norm: 1.0
+  label_smoothing: 0.05
+
+  # Method B Grounding Regularization & SVD Tracking
+  grounding:
+    decorrelation_weight: 2.0
+    spatial_diversity_weight: 0.20
+    black_margin_weight: 0.50
+    black_margin: 0.25
+    siglip_start_weight: 0.15
+    siglip_end_weight: 0.0
+    track_directions_interval: 500
+  
+  # Logging
+  log_interval: 1             # log every 1 step
+  qualitative_eval_interval: 500  # decode a fixed val image and log to W&B
+  
+  # Checkpointing
+  save_interval: 500          # save every N steps
+  save_at_end: true
+  keep_last_n: 3
+  save_best: false            # no eval-based best in Stage 1
+  output_dir: "checkpoints/stage1"
+
+# --- W&B ---
+wandb:
+  project: "vlm-16gb"
+  run_name: "stage1-align"
+  tags: ["stage1", "alignment", "projector-only"]
+
+# --- Reproducibility ---
+seed: 42
+num_workers: 4                # dataloader workers

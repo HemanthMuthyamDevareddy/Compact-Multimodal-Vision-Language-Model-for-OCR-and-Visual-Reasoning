@@ -1,0 +1,39 @@
+# Python / Virtualenvs
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+env/
+
+# Model Weights, Checkpoints & Shards (keep repo lightweight for GitHub)
+checkpoints/
+pre_sft_backup/
+*.pt
+*.pth
+*.bin
+*.safetensors
+*.onnx
+
+# Datasets, Temp Images & Eval Outputs
+data/*.tar
+data/*.parquet
+data/*.jsonl
+*.jpg
+*.jpeg
+*.png
+*results*.json
+*predictions*.txt
+
+# Logging & Experiment Tracking
+wandb/
+logs/
+*.log
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+.env
